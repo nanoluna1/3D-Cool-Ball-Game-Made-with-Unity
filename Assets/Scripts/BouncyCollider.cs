@@ -3,23 +3,32 @@ using UnityEngine;
 [RequireComponent(typeof(Collider))]
 public class BouncyCollider : MonoBehaviour
 {
-    public enum BounceMode
-    {
-        Controlled,
-        BouncyBall,
-        NightmareReactor,
-        Moonball
-    }
-
-    [SerializeField, Range(0f, 10f)]
+    [SerializeField, Range(0f, 512f)]
     private float bounce = 1f;
 
-    [SerializeField]
-    private BounceMode mode = BounceMode.Controlled;
+    [SerializeField, Range(0f, 1f)]
+    private float friction = 0f;
 
-    private const float MaxOutgoingSpeed = 80f; // safety cap to avoid runaway velocities
+    [SerializeField]
+    private PhysicMaterialCombine bounceCombine = PhysicMaterialCombine.Maximum;
+
+    [SerializeField]
+    private PhysicMaterialCombine frictionCombine = PhysicMaterialCombine.Minimum;
+
+    [SerializeField, Tooltip("Optional cap to avoid runaway speeds (0 = uncapped).")]
+    private float maxSpeed = 0f;
 
     private void Awake()
+    {
+        ApplyBounceToMaterial();
+    }
+
+    private void OnValidate()
+    {
+        ApplyBounceToMaterial();
+    }
+
+    private void ApplyBounceToMaterial()
     {
         Collider col = GetComponent<Collider>();
         if (col == null)
@@ -27,24 +36,27 @@ public class BouncyCollider : MonoBehaviour
             return;
         }
 
-        // Simple, always-bouncy surface with minimal friction.
-        PhysicMaterial mat = new PhysicMaterial("RuntimeBouncy-" + name)
+        PhysicMaterial mat = col.sharedMaterial;
+        if (mat == null)
         {
-            bounciness = 1f,
-            dynamicFriction = 0f,
-            staticFriction = 0f,
-            bounceCombine = PhysicMaterialCombine.Maximum,
-            frictionCombine = PhysicMaterialCombine.Minimum
-        };
+            mat = new PhysicMaterial("RuntimeBouncy-" + name);
+            col.sharedMaterial = mat;
+            col.material = mat;
+        }
 
-        col.material = mat;
+        // Unity's PhysicMaterial bounciness is 0..1. Higher slider values are clamped.
+        mat.bounciness = Mathf.Clamp01(bounce);
+        mat.dynamicFriction = Mathf.Clamp01(friction);
+        mat.staticFriction = Mathf.Clamp01(friction);
+        mat.bounceCombine = bounceCombine;
+        mat.frictionCombine = frictionCombine;
     }
 
     private void OnCollisionEnter(Collision collision)
     {
-        if (collision.contactCount == 0)
+        if (collision.contactCount == 0 || bounce <= 1f)
         {
-            return;
+            return; // let the PhysicMaterial handle normal cases
         }
 
         Rigidbody otherRb = collision.rigidbody;
@@ -56,40 +68,24 @@ public class BouncyCollider : MonoBehaviour
         Vector3 normal = collision.GetContact(0).normal;
         Vector3 velocity = otherRb.velocity;
 
-        float multiplier = GetBounceMultiplier(velocity.magnitude);
-        Vector3 reflected = Vector3.Reflect(velocity, normal) * multiplier;
-
-        float mag = reflected.magnitude;
-        if (mag > MaxOutgoingSpeed)
+        // Only amplify if the body is already moving away from the surface along the normal.
+        float normalSpeed = Vector3.Dot(velocity, normal);
+        if (normalSpeed > 0f)
         {
-            reflected = reflected.normalized * MaxOutgoingSpeed;
-        }
+            float multiplier = Mathf.Max(1f, bounce);
+            Vector3 tangent = velocity - normal * normalSpeed;
+            Vector3 boosted = tangent + normal * normalSpeed * multiplier;
 
-        otherRb.velocity = reflected;
-    }
+            if (maxSpeed > 0f)
+            {
+                float mag = boosted.magnitude;
+                if (mag > maxSpeed)
+                {
+                    boosted = boosted.normalized * maxSpeed;
+                }
+            }
 
-    private float GetBounceMultiplier(float impactSpeed)
-    {
-        // One slider controls boost, but each mode sets how aggressively it responds.
-        float clampedBounce = Mathf.Clamp(bounce, 0f, 10f);
-
-        switch (mode)
-        {
-            case BounceMode.Controlled:
-                // Gentle scaling, good for predictable rebounds.
-                return 1f + clampedBounce * 0.2f;
-            case BounceMode.BouncyBall:
-                // Arcade feel; noticeable but not wild.
-                return 1.2f + clampedBounce * 0.35f;
-            case BounceMode.NightmareReactor:
-                // High energy; ramps faster with speed for chaos.
-                float speedFactor = Mathf.Clamp01(impactSpeed / 10f);
-                return 1.5f + clampedBounce * 0.6f * (0.5f + 0.5f * speedFactor);
-            case BounceMode.Moonball:
-                // Floaty, softer rebounds.
-                return 0.8f + clampedBounce * 0.15f;
-            default:
-                return 1f + clampedBounce * 0.2f;
+            otherRb.velocity = boosted;
         }
     }
 }
