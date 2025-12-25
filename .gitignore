@@ -1,0 +1,13 @@
+# Ignore everything by default
+/*
+
+# Keep the ignore file itself
+!.gitignore
+
+# Allow Assets and their contents
+!/Assets/
+!/Assets/**
+
+# Allow a top-level Scenes folder if used
+!/Scenes/
+!/Scenes/**
